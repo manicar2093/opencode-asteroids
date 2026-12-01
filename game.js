@@ -160,6 +160,7 @@ class Ship {
     this.invincible    = 3;
     this.shootCooldown = 0;
     this.speedTimer    = 0;   // power-up de velocidad activo (s)
+    this.tripleTimer   = 0;   // power-up de triple disparo activo (s)
     this.dead          = false;
   }
 
@@ -168,6 +169,7 @@ class Ship {
     if (this.invincible    > 0) this.invincible    -= dt;
     if (this.shootCooldown > 0) this.shootCooldown -= dt;
     if (this.speedTimer    > 0) this.speedTimer    -= dt;
+    if (this.tripleTimer   > 0) this.tripleTimer   -= dt;
 
     const ROT   = 3.5;   // rad/s
     // Con el power-up de velocidad activo, el empuje se duplica
@@ -193,6 +195,17 @@ class Ship {
     if (this.shootCooldown > 0 || this.dead) return [];
     this.shootCooldown = 0.2;
     const NOSE = 21;
+
+    // Triple disparo: 3 balas simultáneas en línea recta, una tras otra
+    if (this.tripleTimer > 0) {
+      const GAP = 12;   // separación entre balas a lo largo de la línea de apuntado
+      return [0, 1, 2].map(i => new Bullet(
+        this.x + Math.cos(this.angle) * (NOSE + i * GAP),
+        this.y + Math.sin(this.angle) * (NOSE + i * GAP),
+        this.angle
+      ));
+    }
+
     const ox = this.x + Math.cos(this.angle) * NOSE;
     const oy = this.y + Math.sin(this.angle) * NOSE;
     return [new Bullet(ox, oy, this.angle)];
@@ -206,8 +219,11 @@ class Ship {
     ctx.save();
     ctx.translate(this.x, this.y);
     ctx.rotate(this.angle);
-    // Cian mientras dura el power-up de velocidad
-    ctx.strokeStyle = this.speedTimer > 0 ? '#0ff' : '#fff';
+    // Color según power-ups activos: cian (velocidad), magenta (triple), amarillo (ambos)
+    ctx.strokeStyle = this.speedTimer > 0 && this.tripleTimer > 0 ? '#ff0'
+                    : this.speedTimer > 0 ? '#0ff'
+                    : this.tripleTimer    > 0 ? '#f0f'
+                    : '#fff';
     ctx.lineWidth   = 1.5;
     ctx.lineJoin    = 'round';
 
@@ -271,6 +287,7 @@ class Particle {
 const DROP_CHANCE      = 0.12;  // probabilidad de soltar power-up al destruir un asteroide
 const POWERUP_TTL      = 10;     // segundos en pantalla sin recoger
 const SPEED_BOOST_TIME = 5;      // duración del efecto de velocidad
+const TRIPLE_TIME      = 5;      // duración del triple disparo
 
 class PowerUp {
   constructor(x, y, type = 'velocidad') {
@@ -309,20 +326,30 @@ class PowerUp {
     ctx.save();
     ctx.translate(this.x, this.y);
     ctx.scale(scale, scale);
-    ctx.strokeStyle = '#0ff';
+    // Cian para velocidad, magenta para triple disparo
+    ctx.strokeStyle = this.type === 'triple' ? '#f0f' : '#0ff';
     ctx.lineWidth   = 1.5;
     ctx.lineJoin    = 'round';
 
-    // Rayo de velocidad
-    ctx.beginPath();
-    ctx.moveTo( 3, -8);
-    ctx.lineTo(-3, -1);
-    ctx.lineTo( 0, -1);
-    ctx.lineTo(-3,  8);
-    ctx.lineTo( 3,  1);
-    ctx.lineTo( 0,  1);
-    ctx.closePath();
-    ctx.stroke();
+    if (this.type === 'triple') {
+      // Tres trazos en línea recta: las balas del triple disparo
+      ctx.beginPath();
+      ctx.moveTo(-8, 0); ctx.lineTo(-4, 0);
+      ctx.moveTo(-2, 0); ctx.lineTo( 2, 0);
+      ctx.moveTo( 4, 0); ctx.lineTo( 8, 0);
+      ctx.stroke();
+    } else {
+      // Rayo de velocidad
+      ctx.beginPath();
+      ctx.moveTo( 3, -8);
+      ctx.lineTo(-3, -1);
+      ctx.lineTo( 0, -1);
+      ctx.lineTo(-3,  8);
+      ctx.lineTo( 3,  1);
+      ctx.lineTo( 0,  1);
+      ctx.closePath();
+      ctx.stroke();
+    }
     ctx.restore();
   }
 }
@@ -381,9 +408,11 @@ function nextLevel() {
   level++;
   bullets   = [];
   particles = [];
-  const boost = ship.speedTimer;   // el boost activo sobrevive el cambio de nivel
+  const boost  = ship.speedTimer;   // los boosts activos sobreviven el cambio de nivel
+  const triple = ship.tripleTimer;
   ship.reset();
-  ship.speedTimer = boost;
+  ship.speedTimer  = boost;
+  ship.tripleTimer = triple;
   fugazTimer = 4;   // la primera estrella fugaz del nivel llega a los 4 s
   spawnAsteroids(3 + level);
 }
@@ -463,9 +492,9 @@ function update(dt) {
           explode(a.x, a.y, a.size * 5);
         }
         newAsteroids.push(...a.split());
-        // Probabilidad de soltar un power-up (máx. 1 en pantalla)
+        // Probabilidad de soltar un power-up (máx. 1 en pantalla), tipo aleatorio
         if (powerUps.length === 0 && Math.random() < DROP_CHANCE)
-          powerUps.push(new PowerUp(a.x, a.y, 'velocidad'));
+          powerUps.push(new PowerUp(a.x, a.y, Math.random() < 0.5 ? 'velocidad' : 'triple'));
       }
     }
   }
@@ -486,8 +515,13 @@ function update(dt) {
   for (const p of powerUps) {
     if (dist(ship, p) < ship.radius + p.radius) {
       p.dead = true;
-      ship.speedTimer = SPEED_BOOST_TIME;
-      explode(p.x, p.y, 10, '0,255,255');
+      if (p.type === 'triple') {
+        ship.tripleTimer = TRIPLE_TIME;
+        explode(p.x, p.y, 10, '255,0,255');
+      } else {
+        ship.speedTimer = SPEED_BOOST_TIME;
+        explode(p.x, p.y, 10, '0,255,255');
+      }
     }
   }
 
@@ -526,12 +560,18 @@ function drawHUD() {
   for (let i = 0; i < lives; i++)
     drawLifeIcon(W - 16 - i * 22, 18);
 
-  // Cuenta regresiva del power-up de velocidad
+  // Cuenta regresiva de los power-ups activos
   if (!ship.dead && ship.speedTimer > 0) {
     ctx.fillStyle = '#0ff';
     ctx.font      = '13px monospace';
     ctx.textAlign = 'right';
     ctx.fillText(`VELOCIDAD ${ship.speedTimer.toFixed(1)}`, W - 14, 52);
+  }
+  if (!ship.dead && ship.tripleTimer > 0) {
+    ctx.fillStyle = '#f0f';
+    ctx.font      = '13px monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(`TRIPLE ${ship.tripleTimer.toFixed(1)}`, W - 14, 70);
   }
 
 }
