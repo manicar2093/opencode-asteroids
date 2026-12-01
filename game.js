@@ -62,16 +62,25 @@ const RADII  = [0, 16, 30, 50];   // por tamaño 1, 2, 3
 const SPEEDS = [0, 85, 55, 32];   // velocidad base por tamaño
 const POINTS = [0, 100, 50, 20];  // puntos por tamaño
 
+// Estrella fugaz: variante dorada, rápida y efímera que puntúa alto
+const FUGAZ_SPEED  = 350;          // px/s (~4× el asteroide más rápido)
+const FUGAZ_TTL    = 6;            // s en pantalla antes de desvanecerse
+const FUGAZ_POINTS = 250;          // puntos por destruirla
+const FUGAZ_COLOR  = '255,215,0';  // dorado, para partículas y explosiones
+
 class Asteroid {
-  constructor(x, y, size = 3) {
+  // `fugaz` marca la variante estrella fugaz; `angle` permite fijar su
+  // dirección de entrada (por defecto aleatoria, como los asteroides normales)
+  constructor(x, y, size = 3, fugaz = false, angle = rand(0, Math.PI * 2)) {
     this.x    = x;
     this.y    = y;
     this.size = size;
-    this.radius = RADII[size];
+    this.fugaz = fugaz;
+    this.radius = fugaz ? 12 : RADII[size];
     this.dead = false;
+    this.ttl = fugaz ? FUGAZ_TTL : Infinity;   // vida de la estrella fugaz (s)
 
-    const angle = rand(0, Math.PI * 2);
-    const speed = SPEEDS[size] + rand(-15, 15);
+    const speed = fugaz ? FUGAZ_SPEED + rand(-30, 30) : SPEEDS[size] + rand(-15, 15);
     this.vx = Math.cos(angle) * speed;
     this.vy = Math.sin(angle) * speed;
     this.rotSpeed = rand(-1.2, 1.2);
@@ -88,13 +97,27 @@ class Asteroid {
   }
 
   update(dt) {
+    if (this.dead) return;
     this.x   = wrap(this.x + this.vx * dt, W);
     this.y   = wrap(this.y + this.vy * dt, H);
     this.rot += this.rotSpeed * dt;
+
+    // La estrella fugaz se desvanece al agotar su tiempo de vida
+    if (this.fugaz) {
+      this.ttl -= dt;
+      if (this.ttl <= 0) {
+        this.dead = true;
+        explode(this.x, this.y, 5, FUGAZ_COLOR);
+      } else if (Math.random() < 0.5) {
+        // Estela dorada: partículas que la veloz estrella deja atrás
+        particles.push(new Particle(this.x, this.y, FUGAZ_COLOR));
+      }
+    }
   }
 
   split() {
-    if (this.size <= 1) return [];
+    // La estrella fugaz se destruye de un solo golpe, sin dividirse
+    if (this.fugaz || this.size <= 1) return [];
     return [
       new Asteroid(this.x, this.y, this.size - 1),
       new Asteroid(this.x, this.y, this.size - 1),
@@ -102,10 +125,14 @@ class Asteroid {
   }
 
   draw() {
+    // Parpadeo antes de desvanecerse (mismo patrón que el power-up)
+    if (this.fugaz && this.ttl < 2 && Math.floor(this.ttl * 8) % 2 === 0) return;
+
     ctx.save();
     ctx.translate(this.x, this.y);
     ctx.rotate(this.rot);
-    ctx.strokeStyle = '#fff';
+    // Dorado para la estrella fugaz
+    ctx.strokeStyle = this.fugaz ? '#ffd700' : '#fff';
     ctx.lineWidth   = 1.5;
     ctx.lineJoin    = 'round';
     ctx.beginPath();
@@ -305,6 +332,7 @@ let ship, bullets, asteroids, particles, powerUps;
 let score, lives, level;
 let state;      // 'playing' | 'dead' | 'gameover'
 let deadTimer;
+let fugazTimer; // cuenta atrás (s) para la próxima estrella fugaz
 
 function spawnAsteroids(count) {
   const SAFE_DIST = 130;
@@ -318,6 +346,23 @@ function spawnAsteroids(count) {
   }
 }
 
+// Una estrella fugaz entra desde un borde apuntando hacia dentro del lienzo,
+// reintentando el punto de entrada si queda demasiado cerca de la nave
+function spawnFugaz() {
+  const SAFE_DIST = 150;
+  let x, y;
+  do {
+    const borde = randInt(0, 3);   // 0 arriba, 1 abajo, 2 izquierda, 3 derecha
+    if (borde === 0)      { x = rand(0, W); y = 0; }
+    else if (borde === 1) { x = rand(0, W); y = H; }
+    else if (borde === 2) { x = 0; y = rand(0, H); }
+    else                  { x = W; y = rand(0, H); }
+  } while (Math.hypot(x - ship.x, y - ship.y) < SAFE_DIST);
+
+  const angle = Math.atan2(H / 2 - y, W / 2 - x) + rand(-0.6, 0.6);
+  asteroids.push(new Asteroid(x, y, 1, true, angle));
+}
+
 function initGame() {
   ship          = new Ship();
   bullets   = [];
@@ -328,6 +373,7 @@ function initGame() {
   lives  = 3;
   level  = 1;
   state  = 'playing';
+  fugazTimer = 4;   // la primera estrella fugaz llega a los 4 s
   spawnAsteroids(4);
 }
 
@@ -338,6 +384,7 @@ function nextLevel() {
   const boost = ship.speedTimer;   // el boost activo sobrevive el cambio de nivel
   ship.reset();
   ship.speedTimer = boost;
+  fugazTimer = 4;   // la primera estrella fugaz del nivel llega a los 4 s
   spawnAsteroids(3 + level);
 }
 
@@ -371,6 +418,7 @@ function update(dt) {
     particles.forEach(p => p.update(dt));
     particles = particles.filter(p => !p.dead);
     asteroids.forEach(a => a.update(dt));
+    asteroids = asteroids.filter(a => !a.dead);   // p. ej., una estrella fugaz expirada
     powerUps.forEach(p => p.update(dt));
     powerUps = powerUps.filter(p => !p.dead);
     if (deadTimer <= 0) { state = 'playing'; ship.reset(); }
@@ -380,6 +428,13 @@ function update(dt) {
   // Disparar
   if (pressed('Space')) {
     bullets.push(...ship.tryShoot());
+  }
+
+  // Aparición periódica de estrellas fugaces
+  fugazTimer -= dt;
+  if (fugazTimer <= 0) {
+    spawnFugaz();
+    fugazTimer = rand(8, 13);
   }
 
   ship.update(dt);
@@ -399,8 +454,14 @@ function update(dt) {
       if (!a.dead && !b.dead && dist(b, a) < a.radius) {
         b.dead = true;
         a.dead = true;
-        score += POINTS[a.size];
-        explode(a.x, a.y, a.size * 5);
+        // La estrella fugaz puntúa alto; los asteroides normales, por tamaño
+        if (a.fugaz) {
+          score += FUGAZ_POINTS;
+          explode(a.x, a.y, 12, FUGAZ_COLOR);
+        } else {
+          score += POINTS[a.size];
+          explode(a.x, a.y, a.size * 5);
+        }
         newAsteroids.push(...a.split());
         // Probabilidad de soltar un power-up (máx. 1 en pantalla)
         if (powerUps.length === 0 && Math.random() < DROP_CHANCE)
