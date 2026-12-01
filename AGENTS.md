@@ -13,7 +13,7 @@ Vanilla HTML5 Canvas Asteroids clone. No dependencies, no build step, no tests.
 - All logic is in `game.js`, a single classic (non-module) script; `index.html` only hosts the canvas and inline styles.
 - Do not add `import`/`export` to `game.js` or split it into files without updating the `<script>` tag in `index.html` — there is no `type="module"` and no bundler.
 - **Canvas size is duplicated**: `width="800" height="600"` in `index.html` and `const W = 800; const H = 600;` in `game.js`. Change both together; wrapping, spawning, and the HUD all depend on `W`/`H`.
-- Power-ups: destroyed asteroids roll a 12% drop chance (`DROP_CHANCE`, max 1 on screen, despawns after 10 s). The only type is "velocidad" — doubles ship thrust for 5 s via `Ship.speedTimer` (cyan ship + HUD countdown while active; lost on death, preserved across level change). New types extend `PowerUp` via its `type` field.
+- Power-ups: destroyed asteroids roll a 12% drop chance (`DROP_CHANCE`, max 1 on screen, despawns after 10 s); the type is drawn 50/50 on drop. Types: "velocidad" — doubles ship thrust for 5 s via `Ship.speedTimer` (cyan ship + HUD countdown); "escudo" — green bubble around the ship for 6 s via `Ship.shieldTimer` (`SHIELD_TIME`, `SHIELD_RADIUS`); asteroids/fugaces touching it explode without splitting or scoring. Both effects are lost on death and preserved across level change. New types extend `PowerUp` via its `type` field.
 
 ## Code conventions
 
