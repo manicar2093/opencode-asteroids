@@ -145,6 +145,48 @@ class Asteroid {
   }
 }
 
+// ── Skins ─────────────────────────────────────────────────────────────────────
+// Apariencias de la nave: cada skin define nombre, color de trazo y polígono
+// de la silueta (coordenadas locales, nariz hacia +x). Todas mantienen el
+// mismo rango de tamaño que la clásica para que la colisión (radius 12)
+// siga siendo coherente.
+const SKINS = [
+  { nombre: 'CLÁSICA', color: '#fff',     verts: [[20, 0], [-12, -9], [-7, 0], [-12, 9]] },
+  { nombre: 'CAZA',    color: '#ff9f1c', verts: [[19, 0], [-4, -3], [-14, -10], [-8, 0], [-14, 10], [-4, 3]] },
+  { nombre: 'NEÓN',    color: '#39ff14', verts: [[22, 0], [-10, -5], [-4, 0], [-10, 5]] },
+  { nombre: 'TITÁN',   color: '#ff4d4d', verts: [[16, 0], [-2, -10], [-12, -10], [-6, 0], [-12, 10], [-2, 10]] },
+];
+
+const SKIN_KEY = 'asteroids-skin';   // clave de localStorage
+
+// Traza el polígono de una silueta (asume el transform ya aplicado)
+function trazarPoligono(verts) {
+  ctx.beginPath();
+  ctx.moveTo(verts[0][0], verts[0][1]);
+  for (let i = 1; i < verts.length; i++)
+    ctx.lineTo(verts[i][0], verts[i][1]);
+  ctx.closePath();
+}
+
+// Lee la skin guardada en localStorage; si falta o es inválida, CLÁSICA (0)
+function cargarSkin() {
+  try {
+    const i = Number(localStorage.getItem(SKIN_KEY));
+    return Number.isInteger(i) && i >= 0 && i < SKINS.length ? i : 0;
+  } catch {
+    return 0;   // storage bloqueado (p. ej., file:// en algunos navegadores)
+  }
+}
+
+let skinIndex      = cargarSkin();
+let skinLabelTimer = 0;   // aviso "SKIN: X" visible en el HUD (s)
+
+function cycleSkin() {
+  skinIndex = (skinIndex + 1) % SKINS.length;
+  skinLabelTimer = 2;
+  try { localStorage.setItem(SKIN_KEY, skinIndex); } catch {}
+}
+
 // ── Ship ──────────────────────────────────────────────────────────────────────
 class Ship {
   constructor() { this.reset(); }
@@ -203,21 +245,18 @@ class Ship {
     // Parpadeo durante invencibilidad de reaparición
     if (this.invincible > 0 && Math.floor(this.invincible * 8) % 2 === 0) return;
 
+    const skin = SKINS[skinIndex];
+
     ctx.save();
     ctx.translate(this.x, this.y);
     ctx.rotate(this.angle);
-    // Cian mientras dura el power-up de velocidad
-    ctx.strokeStyle = this.speedTimer > 0 ? '#0ff' : '#fff';
+    // Cian mientras dura el power-up de velocidad; si no, color de la skin
+    ctx.strokeStyle = this.speedTimer > 0 ? '#0ff' : skin.color;
     ctx.lineWidth   = 1.5;
     ctx.lineJoin    = 'round';
 
-    // Silueta clásica: triángulo con muesca trasera
-    ctx.beginPath();
-    ctx.moveTo( 20,  0);   // nariz
-    ctx.lineTo(-12, -9);   // ala izquierda
-    ctx.lineTo( -7,  0);   // muesca trasera
-    ctx.lineTo(-12,  9);   // ala derecha
-    ctx.closePath();
+    // Silueta de la skin activa
+    trazarPoligono(skin.verts);
     ctx.stroke();
 
     // Llama del propulsor
@@ -406,6 +445,10 @@ function killShip() {
 
 // ── Update ────────────────────────────────────────────────────────────────────
 function update(dt) {
+  // Cambio de skin con S (cosmético: permitido en cualquier estado)
+  if (pressed('KeyS')) cycleSkin();
+  if (skinLabelTimer > 0) skinLabelTimer -= dt;
+
   if (state === 'gameover') {
     if (pressed('Space')) initGame();
     particles.forEach(p => p.update(dt));
@@ -497,18 +540,15 @@ function update(dt) {
 
 // ── Draw ──────────────────────────────────────────────────────────────────────
 function drawLifeIcon(x, y) {
+  const skin = SKINS[skinIndex];
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(-Math.PI / 2);
-  ctx.strokeStyle = '#fff';
-  ctx.lineWidth   = 1.2;
+  ctx.scale(0.5, 0.5);
+  ctx.strokeStyle = skin.color;
+  ctx.lineWidth   = 2.4;   // compensa el scale(0.5): 1.2 px efectivos
   ctx.lineJoin    = 'round';
-  ctx.beginPath();
-  ctx.moveTo( 9,  0);
-  ctx.lineTo(-6, -5);
-  ctx.lineTo(-3,  0);
-  ctx.lineTo(-6,  5);
-  ctx.closePath();
+  trazarPoligono(skin.verts);
   ctx.stroke();
   ctx.restore();
 }
@@ -532,6 +572,14 @@ function drawHUD() {
     ctx.font      = '13px monospace';
     ctx.textAlign = 'right';
     ctx.fillText(`VELOCIDAD ${ship.speedTimer.toFixed(1)}`, W - 14, 52);
+  }
+
+  // Aviso del skin activo tras cambiarlo con S
+  if (skinLabelTimer > 0) {
+    ctx.fillStyle = '#fff';
+    ctx.font      = '13px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`SKIN: ${SKINS[skinIndex].nombre}`, W / 2, 48);
   }
 
 }
